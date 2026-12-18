@@ -12,6 +12,7 @@ const DATA_MODE = 'sheet';
 const TABS = {
   intenti: 'INTENTI',
   match: 'MATCH',
+  matchEsterni: 'MATCH_ESTERNI',
   scambi: 'SCAMBI',
   profili: 'PROFILI',
   competenze: 'COMPETENZE',
@@ -61,14 +62,13 @@ function parseCsv(text) {
     .map(r => {
       const o = {};
       intestazioni.forEach((h, i) => {
-        let v = r[i] === undefined ? '' : String(r[i]).trim();
-        o[h] = v;
+        o[h] = r[i] === undefined ? '' : String(r[i]).trim();
       });
       return o;
     });
 }
 
-// Legge tutti i tab e restituisce un oggetto con le stesse chiavi di DEMO.
+// Legge tutti i tab e restituisce un oggetto con le chiavi di DEMO.
 async function caricaDalFoglio() {
   const chiavi = Object.keys(TABS);
   const risultati = await Promise.all(chiavi.map(async k => {
