@@ -1,5 +1,6 @@
-/* BOLLA — front-end demo
-   Legge i dati demo (DATA_MODE='demo') oppure il foglio Google (DATA_MODE='sheet'). */
+/* BOLLA — front-end
+   Legge i dati dal foglio Google (DATA_MODE='sheet') con fallback ai dati demo
+   quando un tab è vuoto o non raggiungibile. */
 
 const CATEGORIE = ['Casa e fai-da-te','Cucina e orto','Trasporti e passaggi','Tecnologia','Cura di persone e animali','Tempo e competenze','Oggetti e prestiti'];
 const ZONE = ['Centro','San Rocco','Villaggio Nord','Ponte Vecchio','Borgo Sud'];
@@ -66,21 +67,22 @@ const DEMO = {
   ],
 };
 
+let DATA = DEMO;
+let SORGENTE = 'demo';
+
 const state = { view:'esplora', tipo:'', categoria:'', zona:'', q:'', profiloCorrente:'P001' };
 const app = document.getElementById('app');
 
+const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? 0 : n; };
 const eur = n => new Intl.NumberFormat('it-IT').format(n);
 const pct = n => Math.round(n*100) + '%';
-const nomeProfilo = id => (DEMO.profili.find(p=>p.id_profilo===id)||{}).nome || id;
-const titoloIntento = id => (DEMO.intenti.find(i=>i.id_intento===id)||{}).titolo || id;
-const saldo = id => DEMO.movCrediti.filter(m=>m.id_profilo===id).reduce((s,m)=>s+m.delta_crediti,0);
-const trustFromMov = id => DEMO.movTrust.filter(m=>m.id_profilo_destinatario===id).reduce((s,m)=>s+m.delta_trust,0)
-  + DEMO.movTrust.filter(m=>m.id_profilo_sorgente===id).reduce((s,m)=>s+m.delta_trust,0);
+const nomeProfilo = id => (DATA.profili.find(p=>p.id_profilo===id)||{}).nome || id;
+const saldo = id => DATA.movCrediti.filter(m=>m.id_profilo===id).reduce((s,m)=>s+num(m.delta_crediti),0);
 
 function distanza(a,b){const R=6371,t=Math.PI/180;const dLat=(b.lat-a.lat)*t,dLng=(b.lng-a.lng)*t;
   const x=Math.sin(dLat/2)**2+Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dLng/2)**2;
   return 2*R*Math.asin(Math.sqrt(x));}
-const zonaDi = nome => DEMO.zone.find(z=>z.nome_zona===nome);
+const zonaDi = nome => DATA.zone.find(z=>z.nome_zona===nome);
 
 function render(){
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active', b.dataset.view===state.view));
@@ -89,15 +91,21 @@ function render(){
   bind();
 }
 
+function bannerDati(){
+  if (SORGENTE === 'sheet') return '';
+  return `<p class="small muted" style="margin:0 0 14px">Dati dimostrativi: i tab del foglio sono ancora vuoti o non raggiungibili, quindi l'app mostra gli esempi incorporati.</p>`;
+}
+
 function viewEsplora(){
-  const list = DEMO.intenti.filter(i=>i.stato==='APERTO')
+  const list = DATA.intenti.filter(i=>i.stato==='APERTO')
     .filter(i=>!state.tipo || i.tipo===state.tipo)
     .filter(i=>!state.categoria || i.categoria===state.categoria)
     .filter(i=>!state.zona || i.zona===state.zona)
     .filter(i=>!state.q || (i.titolo+i.descrizione).toLowerCase().includes(state.q.toLowerCase()));
   return `
   <h1>Esplora la bacheca</h1>
-  <p class="sub">${list.length} intenti aperti su ${DEMO.intenti.length} pubblicati.</p>
+  <p class="sub">${list.length} intenti aperti su ${DATA.intenti.length} pubblicati. Fonte: ${SORGENTE==='sheet'?'foglio Google':'dati demo'}.</p>
+  ${bannerDati()}
   <div class="filters">
     <select data-f="tipo"><option value="">Tutti i tipi</option>
       <option value="CERCO"${state.tipo==='CERCO'?' selected':''}>Cerco</option>
@@ -134,34 +142,37 @@ function viewPubblica(){
     <label>Urgenza<select name="urgenza"><option>BASSA</option><option selected>MEDIA</option><option>ALTA</option></select></label>
     <label>Zona<select name="zona">${ZONE.map(z=>`<option>${z}</option>`).join('')}</select></label>
     <label>Modalità economica<select name="modalita_economica"><option>CREDITI</option><option>EURO</option><option>MISTO</option></select></label>
+    <label>Referente<select name="id_profilo">${DATA.profili.map(p=>`<option value="${p.id_profilo}">${p.nome}</option>`).join('')}</select></label>
     <p><button class="btn" type="submit">Pubblica</button></p>
     <p class="small muted" id="form-msg"></p>
   </form>`;
 }
 
 function viewMatching(){
-  const matches = DEMO.match.slice().sort((a,b)=>b.score_compatibilita-a.score_compatibilita);
+  const matches = DATA.match.slice().sort((a,b)=>num(b.score_compatibilita)-num(a.score_compatibilita));
   return `
   <h1>Area matching</h1>
   <p class="sub">Punteggi calcolati sui pesi di <code>PARAMETRI</code>: categoria 35%, zona 25%, trust 20%, urgenza 10%, competenze 10%.</p>
-  <div class="grid">${matches.map(m=>{
-    const c=DEMO.intenti.find(i=>i.id_intento===m.id_intento_cerco), o=DEMO.intenti.find(i=>i.id_intento===m.id_intento_offro);
-    const d = m.distanza_km;
+  ${bannerDati()}
+  <div class="grid">${matches.length?matches.map(m=>{
+    const c=DATA.intenti.find(i=>i.id_intento===m.id_intento_cerco), o=DATA.intenti.find(i=>i.id_intento===m.id_intento_offro);
+    const s = num(m.score_compatibilita), d = num(m.distanza_km);
     return `<article class="card">
-      <div class="row"><span class="score">${pct(m.score_compatibilita)}</span><span class="tag">${m.stato}</span></div>
-      <div class="bar"><i style="width:${m.score_compatibilita*100}%"></i></div>
+      <div class="row"><span class="score">${pct(s)}</span><span class="tag">${m.stato}</span></div>
+      <div class="bar"><i style="width:${Math.round(s*100)}%"></i></div>
       <p class="small"><b>${c?c.titolo:m.id_intento_cerco}</b> <span class="muted">di ${c?nomeProfilo(c.id_profilo):'—'}</span><br>
         incontra <b>${o?o.titolo:m.id_intento_offro}</b> <span class="muted">di ${o?nomeProfilo(o.id_profilo):'—'}</span></p>
       <div class="metrics"><span>${d.toFixed(1)} km</span><span>TTM ${m.ttm_stimato_ore} h</span><span>${c?c.categoria:''}</span></div>
       <p style="margin:12px 0 0"><button class="btn" data-avvia="${m.id_match}">Avvia scambio</button></p>
-    </article>`;}).join('')}</div>`;
+    </article>`;}).join(''):'<div class="empty">Nessun match nel foglio. Lancia il motore dal foglio per generarne.</div>'}</div>`;
 }
 
 function viewScambi(){
   return `
   <h1>Scambi e consegne</h1>
   <p class="sub">Ogni scambio si chiude con la doppia conferma: esecutore e beneficiario.</p>
-  <div class="grid">${DEMO.scambi.map(s=>`
+  ${bannerDati()}
+  <div class="grid">${DATA.scambi.length?DATA.scambi.map(s=>`
     <article class="card">
       <div class="row"><span class="pill">${s.id_scambio}</span><span class="tag">${s.stato}</span></div>
       <h3>${nomeProfilo(s.id_esecutore)} → ${nomeProfilo(s.id_beneficiario)}</h3>
@@ -173,34 +184,35 @@ function viewScambi(){
         <div class="step"><span class="dot"></span>Canale: ${s.canale_consegna}</div>
       </div>
       <p style="margin:12px 0 0"><button class="btn ghost" data-conferma="${s.id_scambio}">Confermo la mia parte</button></p>
-    </article>`).join('')}</div>`;
+    </article>`).join(''):'<div class="empty">Nessuno scambio attivo.</div>'}</div>`;
 }
 
 function viewProfilo(){
   const id = state.profiloCorrente;
-  const p = DEMO.profili.find(x=>x.id_profilo===id);
-  const mov = DEMO.movCrediti.filter(m=>m.id_profilo===id);
-  const trust = DEMO.movTrust.filter(m=>m.id_profilo_destinatario===id||m.id_profilo_sorgente===id);
-  const comp = DEMO.competenze.filter(c=>c.id_profilo===id);
+  const p = DATA.profili.find(x=>x.id_profilo===id) || {nome:'Profilo non trovato',zona:'',stato_verifica:'',badge_attivi:''};
+  const mov = DATA.movCrediti.filter(m=>m.id_profilo===id);
+  const trust = DATA.movTrust.filter(m=>m.id_profilo_destinatario===id||m.id_profilo_sorgente===id);
+  const comp = DATA.competenze.filter(c=>c.id_profilo===id);
   const badge = (p.badge_attivi||'').split(',').filter(Boolean);
+  const trustTot = trust.reduce((s,t)=>s+(t.id_profilo_destinatario===id?num(t.delta_trust):0),0);
   return `
   <h1>${p.nome}</h1>
   <p class="sub">${p.zona} · ${p.stato_verifica==='VERIFICATO'?'identità verificata':'verifica in corso'}</p>
+  <div class="filters"><select id="sel-profilo">${DATA.profili.map(x=>`<option value="${x.id_profilo}"${x.id_profilo===id?' selected':''}>${x.nome}</option>`).join('')}</select></div>
   <div class="wallet">
     <article class="card">
       <h3>Trust Engine</h3>
-      <p><span class="score">${p.livello_trust}</span> <span class="muted small">livello di fiducia</span></p>
-      <p class="small muted">I movimenti qui sotto sono il registro append-only: ogni riga vale una volta, il livello si ricalcola e non si modifica.</p>
+      <p><span class="score">${trustTot}</span> <span class="muted small">livello di fiducia dai movimenti</span></p>
+      <p class="small muted">Il registro qui sotto è append-only: ogni riga vale una volta, il livello si ricalcola e non si modifica.</p>
       <table><thead><tr><th>Data</th><th>Δ</th><th>Motivo</th><th>Regola</th></tr></thead><tbody>
-      ${trust.map(t=>`<tr><td class="small">${t.timestamp.slice(0,10)}</td><td style="color:${t.delta_trust>0?'var(--ok)':'var(--warn)'}">${t.delta_trust>0?'+':''}${t.delta_trust}</td><td class="small">${t.motivo}</td><td class="small muted">${t.regola_applicata}</td></tr>`).join('')||'<tr><td colspan=4 class="muted">Nessun movimento.</td></tr>'}
+      ${trust.map(t=>`<tr><td class="small">${String(t.timestamp).slice(0,10)}</td><td style="color:${num(t.delta_trust)>0?'var(--ok)':'var(--warn)'}">${num(t.delta_trust)>0?'+':''}${num(t.delta_trust)}</td><td class="small">${t.motivo}</td><td class="small muted">${t.regola_applicata}</td></tr>`).join('')||'<tr><td colspan=4 class="muted">Nessun movimento.</td></tr>'}
       </tbody></table>
-      <p class="metrics"><span>da movimenti: ${trust.reduce((s,t)=>s+t.delta_trust,0)>0?'+':''}${trust.reduce((s,t)=>s+t.delta_trust,0)}</span></p>
     </article>
     <article class="card">
       <h3>Wallet crediti</h3>
       <p><span class="score">${eur(saldo(id))}</span> <span class="muted small">crediti di comunità</span></p>
       <table><thead><tr><th>Data</th><th>Δ</th><th>Causale</th></tr></thead><tbody>
-      ${mov.map(m=>`<tr><td class="small">${m.timestamp.slice(0,10)}</td><td style="color:${m.delta_crediti>0?'var(--ok)':'var(--warn)'}">${m.delta_crediti>0?'+':''}${m.delta_crediti}</td><td class="small">${m.causale}</td></tr>`).join('')||'<tr><td colspan=3 class="muted">Nessun movimento.</td></tr>'}
+      ${mov.map(m=>`<tr><td class="small">${String(m.timestamp).slice(0,10)}</td><td style="color:${num(m.delta_crediti)>0?'var(--ok)':'var(--warn)'}">${num(m.delta_crediti)>0?'+':''}${num(m.delta_crediti)}</td><td class="small">${m.causale}</td></tr>`).join('')||'<tr><td colspan=3 class="muted">Nessun movimento.</td></tr>'}
       </tbody></table>
     </article>
   </div>
@@ -215,13 +227,14 @@ function viewComunita(){
   return `
   <h1>Comunità e progetti</h1>
   <p class="sub">Gruppi territoriali e iniziative collettive.</p>
+  ${bannerDati()}
   <h2>Comunità</h2>
-  <div class="grid">${DEMO.comunita.map(c=>`<article class="card"><div class="row"><b>${c.nome}</b><span class="tag">${c.stato}</span></div>
-    <div class="metrics"><span>${c.zona}</span><span>${c.n_membri} membri</span><span>referente ${nomeProfilo(c.id_referente)}</span></div></article>`).join('')}</div>
+  <div class="grid">${DATA.comunita.map(c=>`<article class="card"><div class="row"><b>${c.nome}</b><span class="tag">${c.stato}</span></div>
+    <div class="metrics"><span>${c.zona}</span><span>${c.n_membri} membri</span><span>referente ${nomeProfilo(c.id_referente)}</span></div></article>`).join('')||'<div class="empty">Nessuna comunità.</div>'}</div>
   <h2>Progetti</h2>
-  <div class="grid">${DEMO.progetti.map(p=>`<article class="card"><div class="row"><b>${p.nome}</b><span class="tag">${p.stato}</span></div>
+  <div class="grid">${DATA.progetti.map(p=>`<article class="card"><div class="row"><b>${p.nome}</b><span class="tag">${p.stato}</span></div>
     <p class="small muted">${p.descrizione}</p>
-    <div class="metrics"><span>${p.zona}</span><span>${eur(p.crediti_mobilitati)} crediti mobilitati</span></div></article>`).join('')}</div>`;
+    <div class="metrics"><span>${p.zona}</span><span>${eur(num(p.crediti_mobilitati))} crediti mobilitati</span></div></article>`).join('')||'<div class="empty">Nessun progetto.</div>'}</div>`;
 }
 
 function viewMappa(){
@@ -229,10 +242,11 @@ function viewMappa(){
   return `
   <h1>Mappa territoriale</h1>
   <p class="sub">Zone servite, intenti aperti e prossimità. Distanze in linea d'aria.</p>
+  ${bannerDati()}
   <div id="mappa"></div>
   <h2>Zone</h2>
   <table><thead><tr><th>Zona</th><th>Città</th><th>Raggio</th><th>Intenti aperti</th></tr></thead><tbody>
-  ${DEMO.zone.map(z=>`<tr><td>${z.nome_zona}</td><td>${z.citta}</td><td>${z.raggio_km} km</td><td>${DEMO.intenti.filter(i=>i.zona===z.nome_zona&&i.stato==='APERTO').length}</td></tr>`).join('')}
+  ${DATA.zone.map(z=>`<tr><td>${z.nome_zona}</td><td>${z.citta}</td><td>${z.raggio_km} km</td><td>${DATA.intenti.filter(i=>i.zona===z.nome_zona&&i.stato==='APERTO').length}</td></tr>`).join('')||'<tr><td colspan=4 class="muted">Nessuna zona.</td></tr>'}
   </tbody></table>`;
 }
 
@@ -241,34 +255,38 @@ function disegnaMappa(){
   const el = document.getElementById('mappa');
   if(!el || typeof L==='undefined') return;
   if(map) { map.remove(); map=null; }
-  map = L.map('mappa').setView([45.0703,7.6869],12);
+  const prime = DATA.zone[0] || {lat:45.0703,lng:7.6869};
+  map = L.map('mappa').setView([num(prime.lat)||45.0703, num(prime.lng)||7.6869],12);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-  DEMO.zone.forEach(z=>L.circle([z.lat,z.lng],{radius:z.raggio_km*1000,color:'#0d6b6b',weight:1,fillOpacity:.08})
+  DATA.zone.forEach(z=>L.circle([num(z.lat),num(z.lng)],{radius:num(z.raggio_km)*1000,color:'#0d6b6b',weight:1,fillOpacity:.08})
     .addTo(map).bindPopup(`<b>${z.nome_zona}</b><br>${z.citta} · raggio ${z.raggio_km} km`));
-  DEMO.intenti.filter(i=>i.stato==='APERTO').forEach(i=>{
+  DATA.intenti.filter(i=>i.stato==='APERTO').forEach(i=>{
     const z = zonaDi(i.zona); if(!z) return;
-    const jitter = (i.id_intento.charCodeAt(3)%9-4)*0.0012;
-    L.marker([z.lat+jitter,z.lng+jitter]).addTo(map).bindPopup(`<b>${i.tipo}</b> · ${i.titolo}<br>${i.zona} · ${i.categoria}`);
+    const j = (String(i.id_intento).charCodeAt(3)%9-4)*0.0012;
+    L.marker([num(z.lat)+j,num(z.lng)+j]).addTo(map).bindPopup(`<b>${i.tipo}</b> · ${i.titolo}<br>${i.zona} · ${i.categoria}`);
   });
 }
 
 function viewKpi(){
+  const m = DATA.match.length ? DATA.match.reduce((s,x)=>s+num(x.score_compatibilita),0)/DATA.match.length : 0;
+  const t = DATA.match.length ? Math.round(DATA.match.reduce((s,x)=>s+num(x.ttm_stimato_ore),0)/DATA.match.length) : 0;
   const kpis = [
-    ['Intenti aperti', DEMO.intenti.filter(i=>i.stato==='APERTO').length],
-    ['Match proposti', DEMO.match.length],
-    ['Score medio', pct(DEMO.match.reduce((s,m)=>s+m.score_compatibilita,0)/DEMO.match.length)],
-    ['TTM medio', Math.round(DEMO.match.reduce((s,m)=>s+m.ttm_stimato_ore,0)/DEMO.match.length)+' h'],
-    ['Scambi attivi', DEMO.scambi.filter(s=>s.stato!=='COMPLETATO').length],
-    ['Saldo crediti in circolo', eur(DEMO.movCrediti.reduce((s,m)=>s+m.delta_crediti,0))],
-    ['Trust assegnato', DEMO.movTrust.reduce((s,m)=>s+m.delta_trust,0)],
-    ['Profili attivi', DEMO.profili.length],
-    ['Profili verificati', DEMO.profili.filter(p=>p.stato_verifica==='VERIFICATO').length],
-    ['Segnalazioni aperte', DEMO.segnalazioni.filter(s=>s.stato==='APERTA').length],
-    ['Mediazioni in corso', DEMO.segnalazioni.filter(s=>s.stato==='IN_MEDIAZIONE').length],
-    ['Comunità attive', DEMO.comunita.filter(c=>c.stato==='ATTIVA').length],
+    ['Intenti aperti', DATA.intenti.filter(i=>i.stato==='APERTO').length],
+    ['Match proposti', DATA.match.length],
+    ['Score medio', pct(m)],
+    ['TTM medio', t+' h'],
+    ['Scambi attivi', DATA.scambi.filter(s=>s.stato!=='COMPLETATO').length],
+    ['Crediti in circolo', eur(DATA.movCrediti.reduce((s,x)=>s+num(x.delta_crediti),0))],
+    ['Trust assegnato', DATA.movTrust.reduce((s,x)=>s+num(x.delta_trust),0)],
+    ['Profili attivi', DATA.profili.length],
+    ['Profili verificati', DATA.profili.filter(p=>p.stato_verifica==='VERIFICATO').length],
+    ['Segnalazioni aperte', DATA.segnalazioni.filter(s=>s.stato==='APERTA').length],
+    ['Mediazioni in corso', DATA.segnalazioni.filter(s=>s.stato==='IN_MEDIAZIONE').length],
+    ['Comunità attive', DATA.comunita.filter(c=>c.stato==='ATTIVA').length],
   ];
   return `<h1>Cruscotto KPI</h1>
-  <p class="sub">I valori qui sono calcolati sui dati demo. Nel foglio, le stesse metriche stanno nel tab <code>KPI</code> con formule vive.</p>
+  <p class="sub">Calcolati su ${SORGENTE==='sheet'?'dati del foglio':'dati demo'}. Nel foglio le stesse metriche vivono nel tab <code>KPI</code> con formule.</p>
+  ${bannerDati()}
   <div class="kpi-grid">${kpis.map(([k,v])=>`<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join('')}</div>`;
 }
 
@@ -278,6 +296,8 @@ function bind(){
   document.querySelectorAll('[data-match]').forEach(b=>b.onclick=()=>{state.view='matching';render();});
   document.querySelectorAll('[data-avvia]').forEach(b=>b.onclick=()=>{state.view='scambi';render();});
   document.querySelectorAll('[data-conferma]').forEach(b=>b.onclick=()=>{b.textContent='Confermato ✓';b.disabled=true;});
+  const sel = document.getElementById('sel-profilo');
+  if(sel) sel.onchange = () => { state.profiloCorrente = sel.value; render(); };
   const f = document.getElementById('form-intento');
   if(f) f.onsubmit = ev => {
     ev.preventDefault();
@@ -287,5 +307,27 @@ function bind(){
   };
 }
 
-render();
-window.BOLLA = { DEMO, state, saldo, distanza };
+/* Un tab vuoto non deve svuotare la schermata: se non porta righe, resta la demo. */
+function unisci(dati){
+  const out = {};
+  Object.keys(DEMO).forEach(k=>{ out[k] = (dati[k] && dati[k].length) ? dati[k] : DEMO[k]; });
+  return out;
+}
+
+async function avvia(){
+  app.innerHTML = '<div class="empty">Carico i dati dal foglio…</div>';
+  if (typeof DATA_MODE !== 'undefined' && DATA_MODE === 'sheet' && typeof caricaDalFoglio === 'function') {
+    try {
+      const dati = await caricaDalFoglio();
+      DATA = unisci(dati);
+      SORGENTE = Object.keys(dati).some(k=>dati[k] && dati[k].length) ? 'sheet' : 'demo';
+    } catch (e) {
+      console.warn('BOLLA: fallback ai dati demo', e);
+      DATA = DEMO; SORGENTE = 'demo';
+    }
+  }
+  render();
+}
+
+avvia();
+window.BOLLA = { DEMO, state, saldo, distanza, get DATA(){ return DATA; }, get SORGENTE(){ return SORGENTE; } };
